@@ -1,0 +1,766 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1120">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Jump Compare">
+<title>Jump Compare — Side-by-Side Video Analysis</title>
+<link rel="manifest" href="compare.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="compare-icon-192.png">
+<link rel="apple-touch-icon" href="compare-apple-touch.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+  /* Side-by-side jump analysis, built for phone and laptop.
+     Each video has its own scrubber (independent). The "Both" bar + Link move them
+     together, keeping the alignment you set. On phones the Both bar sticks to the
+     bottom and videos are sized from the viewport height so they stay big. */
+  :root{
+    --bg:#eaf1f8; --surface:#ffffff; --surface-2:#f3f7fb; --fg:#0f1b2d;
+    --muted:#5a6b80; --line:#d3e0ec; --dyn:#2563eb; --geo:#d9742a;
+    --a:#2563eb; --b:#d9742a; --accent:var(--dyn);
+    --shadow:0 1px 2px rgba(15,27,45,.06),0 8px 24px rgba(15,27,45,.06);
+  }
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+    --bg:#0a1120; --surface:#111c2e; --surface-2:#0e1828; --fg:#e7eef7;
+    --muted:#9db0c6; --line:#22344b; --dyn:#64a0ff; --geo:#f1a862;
+    --a:#64a0ff; --b:#f1a862;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px rgba(0,0,0,.35); color-scheme:dark;
+  }}
+  :root[data-theme="dark"]{
+    --bg:#0a1120; --surface:#111c2e; --surface-2:#0e1828; --fg:#e7eef7;
+    --muted:#9db0c6; --line:#22344b; --dyn:#64a0ff; --geo:#f1a862;
+    --a:#64a0ff; --b:#f1a862;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px rgba(0,0,0,.35); color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{background:var(--bg); color:var(--fg);
+    font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    line-height:1.5; margin:0;}
+  .wrap{max-width:1240px; margin:0 auto;
+    padding-left:max(16px,env(safe-area-inset-left,0px));
+    padding-right:max(16px,env(safe-area-inset-right,0px));
+    padding-top:max(20px,env(safe-area-inset-top,0px)); padding-bottom:40px;}
+  h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif; text-wrap:balance; margin:0}
+  h1{font-size:clamp(1.3rem,3.5vw,1.95rem); font-weight:700; letter-spacing:-.01em}
+  .sub{color:var(--muted); margin:.4rem 0 0; max-width:70ch; font-size:.93rem}
+  .eyebrow{font-size:.7rem; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--geo)}
+  header{display:flex; justify-content:space-between; align-items:flex-start; gap:12px}
+  .hbtns{display:flex; gap:8px; flex:none}
+  .round{flex:none; cursor:pointer; border:1px solid var(--line); background:var(--surface);
+    color:var(--fg); border-radius:999px; width:40px; height:40px; font-size:1.05rem;
+    display:grid; place-items:center; touch-action:manipulation}
+
+  /* ---- layout: side-by-side or stacked ---- */
+  .grid{display:grid; gap:14px; margin-top:16px}
+  .grid.sbs{grid-template-columns:1fr 1fr}
+  .grid.stack{grid-template-columns:1fr}
+
+  .panel{background:var(--surface); border:1px solid var(--line); border-radius:16px;
+    box-shadow:var(--shadow); padding:12px; display:flex; flex-direction:column; gap:9px; min-width:0}
+  .panel.A{border-top:3px solid var(--a)}
+  .panel.B{border-top:3px solid var(--b)}
+  .phead{display:flex; align-items:center; gap:8px; justify-content:space-between; min-width:0}
+  .tag{font-family:"Space Grotesk"; font-weight:700; font-size:.78rem; letter-spacing:.08em;
+    padding:2px 9px; border-radius:999px; color:#fff; flex:none}
+  .A .tag{background:var(--a)} .B .tag{background:var(--b)}
+  .fname{font-size:.8rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis;
+    white-space:nowrap; flex:1; min-width:0}
+
+  /* Height is set from the clip's own shape in JS (layoutStages); 16:9 until then. */
+  .stage{position:relative; background:#000; border-radius:11px; overflow:hidden;
+    aspect-ratio:16/9; width:100%}
+  .stage.empty{background:var(--surface-2); border:1.5px dashed var(--line); cursor:pointer}
+  .stage.drag{outline:2px solid var(--accent); outline-offset:-2px}
+  .vp{position:absolute; inset:0; overflow:hidden}
+  .stage.empty .vp{pointer-events:none}
+  video{position:absolute; inset:0; width:100%; height:100%; object-fit:contain;
+    transform-origin:center center; cursor:grab; background:#000;
+    /* at 1x a vertical swipe scrolls the page; once zoomed, drags pan the video */
+    touch-action:pan-y; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none}
+  .stage.zoomed video{touch-action:none}
+  .stage.empty video{background:transparent}
+  video.panning{cursor:grabbing}
+  .drophint{position:absolute; inset:0; display:grid; place-items:center; align-content:center;
+    gap:6px; color:var(--muted); text-align:center; padding:14px; font-size:.88rem; pointer-events:none}
+  .drophint .big{font-size:1.9rem; line-height:1}
+  .drophint b{color:var(--fg); font-weight:600; font-size:.98rem}
+  .zoombadge{position:absolute; top:8px; right:8px; background:rgba(0,0,0,.55); color:#fff;
+    font-size:.72rem; font-weight:600; padding:2px 7px; border-radius:999px; pointer-events:none;
+    opacity:0; transition:opacity .2s}
+  .zoombadge.on{opacity:1}
+  .grid-ovl{position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity .15s;
+    background-image:
+      linear-gradient(to right, rgba(255,255,255,.28) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255,255,255,.28) 1px, transparent 1px),
+      linear-gradient(to right, rgba(255,80,80,.6) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255,80,80,.6) 1px, transparent 1px);
+    background-size:10% 10%,10% 10%,50% 50%,50% 50%;}
+  .stage.showgrid .grid-ovl{opacity:1}
+
+  .readout{display:flex; align-items:baseline; gap:8px; font-variant-numeric:tabular-nums; flex-wrap:wrap}
+  .readout .t{font-family:"Space Grotesk"; font-weight:700; font-size:1.02rem}
+  .readout .fr{font-size:.78rem; color:var(--muted)}
+
+  input[type=range]{-webkit-appearance:none; appearance:none; width:100%; height:30px;
+    background:transparent; cursor:pointer; margin:0; touch-action:none}
+  input[type=range]::-webkit-slider-runnable-track{height:6px; border-radius:999px; background:var(--line)}
+  input[type=range]::-moz-range-track{height:6px; border-radius:999px; background:var(--line)}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; appearance:none;
+    width:20px; height:20px; margin-top:-7px; border-radius:50%; background:var(--accent);
+    border:2px solid var(--surface); box-shadow:0 1px 3px rgba(0,0,0,.3)}
+  input[type=range]::-moz-range-thumb{width:20px; height:20px; border:2px solid var(--surface);
+    border-radius:50%; background:var(--accent); box-shadow:0 1px 3px rgba(0,0,0,.3)}
+  .A input[type=range]{--accent:var(--a)} .B input[type=range]{--accent:var(--b)}
+
+  .row{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+  .row.ctl{justify-content:space-between}
+  button.btn,.btn{cursor:pointer; border:1px solid var(--line); background:var(--surface-2);
+    color:var(--fg); border-radius:9px; height:36px; min-width:36px; padding:0 10px;
+    font-size:.9rem; font-weight:500; display:inline-flex; align-items:center; justify-content:center;
+    gap:5px; font-family:inherit; line-height:1; touch-action:manipulation; -webkit-tap-highlight-color:transparent}
+  .btn:hover{border-color:var(--accent)}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{background:var(--accent); color:#fff; border-color:transparent}
+  .btn.sm{height:32px; min-width:32px; padding:0 8px; font-size:.82rem}
+  .mini{font-size:.78rem; color:var(--muted); display:flex; align-items:center; gap:6px}
+  .fpssel{height:32px; border:1px solid var(--line); border-radius:8px; background:var(--surface-2);
+    color:var(--fg); font-family:inherit; font-size:.8rem; padding:0 4px; flex:none; cursor:pointer}
+  .zoomrow{display:flex; align-items:center; gap:8px}
+  .zoomrow input[type=range]{flex:1}
+  .filebtn{position:relative; overflow:hidden; flex:none}
+  .filebtn input[type=file]{position:absolute; inset:0; opacity:0; cursor:pointer; font-size:0}
+  .quick{display:flex; gap:6px; flex-wrap:wrap}
+  .quick .btn{height:28px; font-size:.76rem; padding:0 8px}
+
+  /* ---- Both bar ---- */
+  /* Sticks to the bottom of the window so scrubbing both is always in reach. */
+  .bothbar{background:var(--surface); border:1px solid var(--line); border-radius:16px;
+    box-shadow:0 -4px 28px rgba(15,27,45,.16),var(--shadow); padding:14px; margin-top:14px;
+    display:flex; flex-direction:column; gap:10px; position:sticky; bottom:8px; z-index:20}
+  body.has-clip .sub{display:none}
+  .bothbar .top{display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:space-between}
+  .bothbar h3{font-size:.98rem}
+  .toggles{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  .link-toggle{display:inline-flex; align-items:center; gap:8px; cursor:pointer; user-select:none;
+    font-size:.88rem; font-weight:500; position:relative}
+  .switch{position:relative; width:42px; height:24px; border-radius:999px; background:var(--line);
+    transition:background .15s; flex:none}
+  .switch::after{content:""; position:absolute; top:3px; left:3px; width:18px; height:18px;
+    border-radius:50%; background:#fff; transition:transform .15s; box-shadow:0 1px 2px rgba(0,0,0,.3)}
+  .link-toggle input{position:absolute; opacity:0; width:0; height:0}
+  .link-toggle input:checked + .switch{background:var(--dyn)}
+  .link-toggle input:checked + .switch::after{transform:translateX(18px)}
+  .seg{display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden}
+  .seg button{border:0; border-radius:0; background:var(--surface-2); height:32px; padding:0 10px;
+    font-size:.8rem; color:var(--fg); cursor:pointer; font-family:inherit; touch-action:manipulation}
+  .seg button.on{background:var(--accent); color:#fff}
+  .bothslider{--accent:var(--fg)}
+  .spd{display:flex; gap:4px}
+  .spd .btn{min-width:44px}
+  .spd .btn.on{background:var(--accent); color:#fff; border-color:transparent}
+  .hint{font-size:.8rem; color:var(--muted)}
+  kbd{font-family:"Space Grotesk",monospace; font-size:.72rem; background:var(--surface-2);
+    border:1px solid var(--line); border-bottom-width:2px; border-radius:5px; padding:1px 5px}
+  .help{margin-top:16px; background:var(--surface); border:1px solid var(--line);
+    border-radius:14px; padding:14px 16px}
+  .help summary{cursor:pointer; font-weight:600; font-family:"Space Grotesk"}
+  .help ul{margin:10px 0 0; padding-left:18px; color:var(--muted); font-size:.88rem}
+  .help li{margin:4px 0}
+  footer{margin-top:24px; color:var(--muted); font-size:.8rem; text-align:center}
+  footer a{color:var(--accent)}
+  .desk-only{display:inline}
+  .in-app .web-only{display:none !important} /* set by the Mac app */
+
+  /* ---- phones & small tablets ---- */
+  @media (max-width:860px){
+    .wrap{padding-left:max(6px,env(safe-area-inset-left,0px));
+      padding-right:max(6px,env(safe-area-inset-right,0px)); padding-bottom:0}
+    header{padding:0 4px}
+    .sub{font-size:.85rem}
+    body.has-clip .sub,body.has-clip .eyebrow{display:none}
+    body.has-clip h1{font-size:1.15rem}
+    body.has-clip .round{width:34px; height:34px}
+    /* pinch & double-tap replace the zoom slider; samples hide once a clip is in */
+    .zoomrow,.panel.has .quick{display:none}
+    .grid{gap:6px; margin-top:10px}
+    .panel{padding:6px; gap:6px; border-radius:12px}
+    .stage{border-radius:8px}
+    .readout .t{font-size:.95rem}
+    .btn.sm{height:38px; min-width:38px}
+    /* Side layout on a phone: each column is narrow, so keep only what you need. */
+    .grid.sbs .quick{display:none}
+    .grid.sbs .phead .fname{display:none}
+    .grid.sbs .row.ctl{justify-content:center}
+    .grid.sbs .row{gap:4px}
+    .grid.sbs .btn.sm{min-width:33px; padding:0 4px}
+    .grid.sbs .readout .fr{font-size:.72rem}
+    /* Both bar sticks to the bottom of the screen. */
+    .bothbar{position:sticky; bottom:0; z-index:20; margin:8px -6px 0; border-radius:16px 16px 0 0;
+      border-left:0; border-right:0; border-bottom:0; padding:8px 12px;
+      padding-bottom:max(8px,env(safe-area-inset-bottom,0px));
+      box-shadow:0 -8px 24px rgba(0,0,0,.18); gap:4px}
+    .bothbar h3,.bothbar .hint,.desk-only{display:none}
+    .bothbar .btn{height:40px}
+    #bothPlay{min-width:46px; padding:0 10px}
+    #bothPlay .lbl{display:none}
+    .bothbar .row{gap:5px}
+    .spd{gap:3px}
+    .bothbar .spd .btn{min-width:0; padding:0 7px; height:40px}
+    .help{margin-top:12px}
+    footer{padding-bottom:16px}
+  }
+  /* Phone held sideways: short screen, two columns, use the height. */
+  @media (max-width:960px) and (orientation:landscape) and (max-height:520px){
+    .grid.stack{grid-template-columns:1fr 1fr}
+    header .sub{display:none}
+    .bothbar{position:static}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">Figure Skating Analysis</div>
+      <h1>Jump Compare</h1>
+      <p class="sub">Add two clips — straight from your camera roll — and scrub them side by side.
+        Each has its own slider; turn on <b>Link</b> to move both at once. Videos stay on your
+        device; nothing is uploaded.</p>
+    </div>
+    <div class="hbtns">
+      <button class="round" id="theme" title="Toggle theme" aria-label="Toggle theme">◐</button>
+    </div>
+  </header>
+
+  <div class="grid sbs" id="grid"><!-- panels injected --></div>
+
+  <div class="bothbar" id="bothbar">
+    <div class="top">
+      <h3>Both</h3>
+      <div class="toggles">
+        <div class="seg" id="layout" role="group" aria-label="Layout">
+          <button data-l="sbs" title="Side by side">⬌ Side</button>
+          <button data-l="stack" title="Stacked">⬍ Stack</button>
+        </div>
+        <label class="link-toggle" title="When on, Play, speed and the Both track move both videos together">
+          <input type="checkbox" id="link" checked>
+          <span class="switch"></span>
+          <span>Link</span>
+        </label>
+      </div>
+    </div>
+    <input type="range" id="bothTrack" class="bothslider" min="0" max="1000" value="0" step="1"
+      aria-label="Scrub both videos">
+    <div class="top">
+      <div class="row">
+        <button class="btn primary" id="bothPlay" title="Play / pause (Space)" aria-label="Play both"><span class="ico">▶</span><span class="lbl">Play</span></button>
+        <button class="btn" id="bStepB" title="Both back one frame (←)" aria-label="Both back one frame">⟨</button>
+        <button class="btn" id="bStepF" title="Both forward one frame (→)" aria-label="Both forward one frame">⟩</button>
+        <button class="btn" id="mute" title="Sound on/off" aria-label="Toggle sound">🔇</button>
+      </div>
+      <div class="spd" id="speed" role="group" aria-label="Playback speed">
+        <button class="btn sm" data-s="0.1">0.1×</button>
+        <button class="btn sm" data-s="0.25">¼×</button>
+        <button class="btn sm" data-s="0.5">½×</button>
+        <button class="btn sm on" data-s="1">1×</button>
+      </div>
+    </div>
+    <div class="hint">
+      Line up the takeoff with each clip's own <b>⟨ ⟩</b> buttons, then drag this track to move
+      through the jump together. <span class="desk-only">Keys: <kbd>Space</kbd> play ·
+      <kbd>←</kbd>/<kbd>→</kbd> frame · <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> 0.5s.</span>
+    </div>
+  </div>
+
+  <details class="help">
+    <summary>How to use it</summary>
+    <ul>
+      <li><b>Add a clip:</b> tap a panel (or <b>Open</b>). On iPhone choose <b>Photo Library</b> to pick from your camera roll, or <b>Take Video</b> to film now. On a laptop you can also drag a file in.</li>
+      <li><b>Layout:</b> on a phone it picks for you: <b>⬍ Stack</b> when both clips are wide, sized so both fit on screen; otherwise <b>⬌ Side</b>. In Side, a wide clip (e.g. competition footage) is zoomed to fill its column. The badge shows the zoom; drag to re-centre the skater, double-tap to see the whole frame. Tap Side/Stack to override. Turning your phone sideways gives more room too.</li>
+      <li><b>Independent:</b> each clip's own slider and ⟨ ⟩ buttons move just that video.</li>
+      <li><b>All at once:</b> with <b>Link</b> on, the Both track, Play and speed drive both and keep their offset.</li>
+      <li><b>Zoom:</b> pinch a video, or double-tap a spot to zoom in on it; drag to move around; double-tap again to reset. On a laptop: the zoom slider, or pinch on the trackpad.</li>
+      <li><b>FPS:</b> pick each clip's frame rate (the <b>30fps</b> menu) so one ⟨ ⟩ step is one real frame. iPhone slow-mo is 120 or 240.</li>
+      <li class="web-only"><b>Install it:</b> in Safari tap Share → <b>Add to Home Screen</b> to open it like an app.</li>
+    </ul>
+  </details>
+
+  <footer class="web-only">Everything runs in your browser · <a href="index.html">Jump Physics Lab</a> ·
+    <a href="skating_snap_slides.html">The snap, explained</a></footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var root=document.documentElement;
+  var panels=null;
+  function store(k,v){try{ if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k,v);}catch(e){return null;}}
+
+  // ---- theme ----
+  function sysDark(){return window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches;}
+  var savedTheme=store('fsa-theme'); if(savedTheme) root.setAttribute('data-theme',savedTheme);
+  document.getElementById('theme').addEventListener('click',function(){
+    var cur=root.getAttribute('data-theme')||(sysDark()?'dark':'light');
+    var next=cur==='dark'?'light':'dark';
+    root.setAttribute('data-theme',next); store('fsa-theme',next);
+  });
+
+  var SAMPLES=[
+    {label:'Sample: snap', src:'media/09_snap_sk8_clean.mp4'},
+    {label:'Sample: ice 1', src:'media/ice_1.mp4'},
+    {label:'Sample: ice 2', src:'media/ice_2.mp4'}
+  ];
+
+  function fmt(t){
+    if(!isFinite(t)) t=0;
+    var m=Math.floor(t/60), s=Math.floor(t%60), ms=Math.round((t-Math.floor(t))*1000);
+    if(ms===1000){ms=0;s+=1;}
+    return m+':'+String(s).padStart(2,'0')+'.'+String(ms).padStart(3,'0');
+  }
+  function clampN(x,a,b){return Math.max(a,Math.min(b,x));}
+
+  // ---- panel factory ----
+  function makePanel(letter){
+    var wrap=document.createElement('div');
+    wrap.className='panel '+letter;
+    wrap.innerHTML=''
+      +'<div class="phead"><span class="tag">'+letter+'</span>'
+      +'<span class="fname" data-f>No clip yet</span>'
+      +'<select class="fpssel" data-fps title="Frame rate of this clip" aria-label="Frame rate of '+letter+'">'
+      +  [24,25,30,50,60,120,240].map(function(f){return '<option value="'+f+'"'+(f===30?' selected':'')+'>'+f+'fps</option>';}).join('')
+      +'</select>'
+      +'<label class="filebtn btn sm" title="Choose a video">Open<input type="file" accept="video/*" data-file></label></div>'
+      +'<div class="stage empty" data-stage>'
+      +'  <div class="vp"><video data-video playsinline webkit-playsinline muted preload="auto"></video><div class="grid-ovl"></div></div>'
+      +'  <div class="drophint" data-hint><span class="big">＋</span><b>Add video '+letter+'</b><span>Tap to pick from Photos or Files</span></div>'
+      +'  <span class="zoombadge" data-zb>1.0×</span>'
+      +'</div>'
+      +'<div class="quick" data-quick></div>'
+      +'<input type="range" data-seek min="0" max="1000" value="0" step="1" aria-label="Scrub '+letter+'">'
+      +'<div class="row ctl">'
+      +'  <div class="readout"><span class="t" data-time>0:00.000</span><span class="fr" data-frame>frame 0</span></div>'
+      +'  <div class="row">'
+      +'    <button class="btn primary sm" data-play title="Play / pause this clip" aria-label="Play '+letter+'">▶</button>'
+      +'    <button class="btn sm" data-sb title="Back one frame" aria-label="'+letter+' back one frame">⟨</button>'
+      +'    <button class="btn sm" data-sf title="Forward one frame" aria-label="'+letter+' forward one frame">⟩</button>'
+      +'    <button class="btn sm" data-grid title="Alignment grid" aria-label="Toggle grid on '+letter+'">#</button>'
+      +'  </div>'
+      +'</div>'
+      +'<div class="zoomrow mini">zoom<input type="range" data-zoom min="1" max="6" step="0.05" value="1" aria-label="Zoom '+letter+'">'
+      +'  <button class="btn sm" data-reset title="Reset zoom" aria-label="Reset zoom '+letter+'">⟲</button></div>';
+
+    var q=function(s){return wrap.querySelector(s);};
+    var V={
+      letter:letter, el:wrap, video:q('[data-video]'), stage:q('[data-stage]'),
+      hint:q('[data-hint]'), fname:q('[data-f]'), seek:q('[data-seek]'),
+      timeEl:q('[data-time]'), frameEl:q('[data-frame]'), fpsEl:q('[data-fps]'),
+      playBtn:q('[data-play]'), zoomEl:q('[data-zoom]'), zb:q('[data-zb]'), fileEl:q('[data-file]'),
+      zoom:1, panX:0, panY:0, loaded:false, blobUrl:null, seeking:false
+    };
+    V.video.muted=true;
+
+    var qw=q('[data-quick]');
+    SAMPLES.forEach(function(s){
+      var b=document.createElement('button');
+      b.className='btn'; b.textContent=s.label;
+      b.addEventListener('click',function(){ loadSrc(V, s.src, s.label, false); });
+      qw.appendChild(b);
+    });
+
+    V.fileEl.addEventListener('change',function(e){
+      var f=e.target.files&&e.target.files[0]; if(f) loadFile(V,f);
+    });
+    V.stage.addEventListener('click',function(){ if(!V.loaded){ V.fileEl.value=''; V.fileEl.click(); } });
+
+    ['dragenter','dragover'].forEach(function(ev){
+      V.stage.addEventListener(ev,function(e){e.preventDefault(); V.stage.classList.add('drag');});
+    });
+    ['dragleave','drop'].forEach(function(ev){
+      V.stage.addEventListener(ev,function(e){e.preventDefault(); V.stage.classList.remove('drag');});
+    });
+    V.stage.addEventListener('drop',function(e){
+      var f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
+      if(f) loadFile(V,f);
+    });
+
+    V.seek.addEventListener('input',function(){
+      if(!V.loaded) return;
+      seekTo(V,(V.seek.value/1000)*V.video.duration);
+    });
+    V.seek.addEventListener('pointerdown',function(){V.dragSeek=true;});
+    V.seek.addEventListener('pointerup',function(){V.dragSeek=false;});
+    V.seek.addEventListener('pointercancel',function(){V.dragSeek=false;});
+
+    V.playBtn.addEventListener('click',function(){ togglePlayOne(V); });
+    q('[data-sb]').addEventListener('click',function(){ stepOne(V,-1); });
+    q('[data-sf]').addEventListener('click',function(){ stepOne(V, 1); });
+    q('[data-grid]').addEventListener('click',function(){ V.stage.classList.toggle('showgrid'); });
+    V.fpsEl.addEventListener('change',function(){ updateReadout(V); });
+
+    V.zoomEl.addEventListener('input',function(){ V.userZoomed=true; V.zoom=parseFloat(V.zoomEl.value); if(V.zoom===1){V.panX=0;V.panY=0;} applyXform(V); });
+    q('[data-reset]').addEventListener('click',function(){ V.userZoomed=true; resetView(V); });
+    setupGestures(V);
+
+    V.video.addEventListener('loadedmetadata',function(){
+      V.loaded=true; V.hint.style.display='none'; V.stage.classList.remove('empty');
+      V.el.classList.add('has'); document.body.classList.add('has-clip');
+      V.video.playbackRate=speed; V.video.muted=muted;
+      V.userZoomed=false; V.autoFilled=false; resetView(V);
+      autoLayout(); layoutStages();
+      updateReadout(V); syncMasterRange();
+      primeFrame(V);
+    });
+    V.video.addEventListener('error',function(){
+      V.fname.textContent='Could not play this file in this browser';
+    });
+    V.video.addEventListener('play',function(){ V.playBtn.textContent='⏸'; });
+    V.video.addEventListener('pause',function(){ V.playBtn.textContent='▶'; });
+
+    return V;
+  }
+
+  // iOS Safari shows a black box until a video has played once. A muted play+pause
+  // right after loading makes it draw the first frame so you can scrub straight away.
+  function primeFrame(V){
+    var v=V.video;
+    if(!v.muted){ try{v.currentTime=0.001;}catch(e){} return; }
+    var p; try{ p=v.play(); }catch(e){}
+    if(p&&p.then) p.then(function(){ v.pause(); v.currentTime=0; }).catch(function(){ try{v.currentTime=0.001;}catch(e){} });
+  }
+  function loadFile(V,f){ loadSrc(V, URL.createObjectURL(f), f.name, true); }
+  function loadSrc(V, src, name, isBlob){
+    if(V.blobUrl){ try{URL.revokeObjectURL(V.blobUrl);}catch(e){} V.blobUrl=null; }
+    if(isBlob) V.blobUrl=src;
+    V.loaded=false;
+    V.video.pause();
+    V.video.src=src;
+    V.video.load();
+    V.fname.textContent=name;
+    V.fname.title=name;
+  }
+
+  // ---- zoom / pan ----
+  // Size of the picture inside the stage at 1x (object-fit: contain).
+  function contentSize(V){
+    var bw=V.stage.clientWidth, bh=V.stage.clientHeight, vw=V.video.videoWidth, vh=V.video.videoHeight;
+    if(!vw||!vh) return {bw:bw,bh:bh,cw:bw,ch:bh};
+    var s=Math.min(bw/vw,bh/vh);
+    return {bw:bw,bh:bh,cw:vw*s,ch:vh*s};
+  }
+  function applyXform(V){
+    // keep the zoomed picture covering the stage: no panning off into empty space
+    var c=contentSize(V);
+    var mx=Math.max(0,(c.cw*V.zoom-c.bw)/2), my=Math.max(0,(c.ch*V.zoom-c.bh)/2);
+    V.panX=clampN(V.panX,-mx,mx); V.panY=clampN(V.panY,-my,my);
+    V.video.style.transform='translate('+V.panX+'px,'+V.panY+'px) scale('+V.zoom+')';
+    V.zb.textContent=V.zoom.toFixed(1)+'×';
+    var z=V.zoom>1.01;
+    V.zb.classList.toggle('on', z);
+    V.stage.classList.toggle('zoomed', z);
+  }
+  // Zoom to z keeping the point (px,py), measured from the stage centre, where it is.
+  function zoomAt(V,z,px,py){
+    var k=z/V.zoom;
+    V.panX=px-(px-V.panX)*k; V.panY=py-(py-V.panY)*k;
+    V.zoom=z; V.zoomEl.value=z;
+    if(z<=1.001){V.panX=0;V.panY=0;}
+    applyXform(V);
+  }
+  function resetView(V){ V.zoom=1; V.panX=0; V.panY=0; V.zoomEl.value=1; applyXform(V); }
+
+  // One finger / mouse: pan. Two fingers: pinch-zoom around the midpoint. Double-tap: reset.
+  function setupGestures(V){
+    var pts=new Map(), pan0=null, pinch0=null, lastTap=0;
+    function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y);}
+    function mid(a,b){return {x:(a.x+b.x)/2, y:(a.y+b.y)/2};}
+    function startPan(){ var p=pts.values().next().value; pan0={x:p.x,y:p.y,px:V.panX,py:V.panY}; }
+    function startPinch(){
+      var it=pts.values(), a=it.next().value, b=it.next().value;
+      var r=V.stage.getBoundingClientRect();
+      var m=mid(a,b);
+      pinch0={d:dist(a,b)||1, z:V.zoom, px:V.panX, py:V.panY,
+        // midpoint relative to the stage centre
+        mx:m.x-(r.left+r.width/2), my:m.y-(r.top+r.height/2)};
+    }
+    V.video.addEventListener('pointerdown',function(e){
+      if(!V.loaded) return;
+      try{V.video.setPointerCapture(e.pointerId);}catch(err){}
+      pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      V.video.classList.add('panning');
+      if(pts.size===1){
+        startPan();
+        var now=Date.now();
+        if(now-lastTap<300){
+          // double-tap / double-click: zoom in on that spot, or back out to 1x
+          lastTap=0; V.userZoomed=true;
+          if(V.zoom>1.01) resetView(V);
+          else {
+            var r=V.stage.getBoundingClientRect();
+            zoomAt(V,2.5,e.clientX-(r.left+r.width/2),e.clientY-(r.top+r.height/2));
+          }
+          startPan();
+        } else lastTap=now;
+      } else if(pts.size===2){ V.userZoomed=true; startPinch(); pan0=null; }
+    });
+    V.video.addEventListener('pointermove',function(e){
+      if(!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(pts.size>=2 && pinch0){
+        var it=pts.values(), a=it.next().value, b=it.next().value;
+        var z=clampN(pinch0.z*dist(a,b)/pinch0.d,1,6);
+        var r=V.stage.getBoundingClientRect(), m=mid(a,b);
+        var mx=m.x-(r.left+r.width/2), my=m.y-(r.top+r.height/2);
+        // keep the point under the fingers fixed while zooming, and follow the fingers
+        var k=z/pinch0.z;
+        V.panX=mx-(pinch0.mx-pinch0.px)*k;
+        V.panY=my-(pinch0.my-pinch0.py)*k;
+        V.zoom=z; V.zoomEl.value=z;
+        if(z<=1.001){V.panX=0;V.panY=0;}
+        applyXform(V);
+      } else if(pts.size===1 && pan0){
+        if(V.zoom<=1.001) return; // nothing to pan at 1×
+        V.panX=pan0.px+(e.clientX-pan0.x); V.panY=pan0.py+(e.clientY-pan0.y); applyXform(V);
+      }
+    });
+    function up(e){
+      pts.delete(e.pointerId);
+      if(pts.size===1){ pinch0=null; startPan(); }
+      if(pts.size===0){ pinch0=null; pan0=null; V.video.classList.remove('panning'); }
+    }
+    V.video.addEventListener('pointerup',up);
+    V.video.addEventListener('pointercancel',up);
+    // Trackpad pinch in Safari / the Mac app arrives as WebKit gesture events.
+    // (On iPhone the pinch is already handled by the touch pointers above, so skip then.)
+    var gz0=1;
+    function gpt(e){ var r=V.stage.getBoundingClientRect();
+      return { x:isFinite(e.clientX)?e.clientX-(r.left+r.width/2):0, y:isFinite(e.clientY)?e.clientY-(r.top+r.height/2):0 }; }
+    V.video.addEventListener('gesturestart',function(e){
+      if(!V.loaded||pts.size) return; e.preventDefault(); gz0=V.zoom; V.userZoomed=true; });
+    V.video.addEventListener('gesturechange',function(e){
+      if(!V.loaded||pts.size) return; e.preventDefault(); var p=gpt(e); zoomAt(V,clampN(gz0*e.scale,1,6),p.x,p.y); });
+    V.video.addEventListener('gestureend',function(e){ if(!pts.size) e.preventDefault(); });
+    // trackpad / ctrl+wheel zoom on laptops (Chrome, Firefox)
+    V.video.addEventListener('wheel',function(e){
+      if(!V.loaded || !e.ctrlKey) return;
+      e.preventDefault(); V.userZoomed=true;
+      var r=V.stage.getBoundingClientRect();
+      zoomAt(V,clampN(V.zoom*Math.exp(-e.deltaY*0.01),1,6),e.clientX-(r.left+r.width/2),e.clientY-(r.top+r.height/2));
+    },{passive:false});
+  }
+
+  // ---- readout ----
+  function getFps(V){ var f=parseFloat(V.fpsEl.value); return (f&&f>0)?f:30; }
+  function updateReadout(V){
+    if(!V.loaded) return;
+    var t=V.video.currentTime, d=V.video.duration||0;
+    V.timeEl.textContent=fmt(t);
+    V.frameEl.textContent='frame '+Math.round(t*getFps(V));
+    if(!V.dragSeek && d>0) V.seek.value=Math.round((t/d)*1000);
+  }
+
+  // ---- seeking ----
+  function clampT(t,d){ return Math.max(0, Math.min(d-1e-4, t)); }
+  function seekTo(V,t){ if(V.loaded) V.video.currentTime=clampT(t,V.video.duration); }
+  function seekBoth(dt){
+    panels.forEach(function(V){ if(V.loaded) V.video.currentTime=clampT(V.video.currentTime+dt,V.video.duration); });
+  }
+  function stepOne(V,dir){
+    if(!V.loaded) return;
+    V.video.pause();
+    V.video.currentTime=clampT(V.video.currentTime+dir/getFps(V),V.video.duration);
+  }
+  function stepBoth(dir){ panels.forEach(function(V){ stepOne(V,dir); }); }
+
+  // ---- Both track: moves every clip by the same amount, so the offset you set is kept ----
+  var bothTrack=document.getElementById('bothTrack'), lastMaster=0, masterDrag=false;
+  function syncMasterRange(){
+    var maxd=0; panels.forEach(function(V){ if(V.loaded) maxd=Math.max(maxd,V.video.duration); });
+    bothTrack.max=Math.round(maxd*1000)||1000;
+  }
+  bothTrack.addEventListener('pointerdown',function(){ masterDrag=true; lastMaster=parseInt(bothTrack.value,10)/1000; });
+  function endMaster(){ masterDrag=false; }
+  bothTrack.addEventListener('pointerup',endMaster);
+  bothTrack.addEventListener('pointercancel',endMaster);
+  bothTrack.addEventListener('change',endMaster);
+  bothTrack.addEventListener('input',function(){
+    var now=parseInt(bothTrack.value,10)/1000;
+    var dt=now-lastMaster; lastMaster=now;
+    if(link.checked) seekBoth(dt);
+    else { var V=firstLoaded(); if(V) seekTo(V,V.video.currentTime+dt); }
+  });
+  function masterFollow(){
+    if(masterDrag) return;
+    var ref=firstLoaded();
+    if(ref){ lastMaster=ref.video.currentTime; bothTrack.value=Math.round(ref.video.currentTime*1000); }
+  }
+
+  // ---- link, play, speed, sound ----
+  var link=document.getElementById('link');
+  var bothPlay=document.getElementById('bothPlay');
+  var speed=1, muted=true;
+  function firstLoaded(){ for(var i=0;i<panels.length;i++) if(panels[i].loaded) return panels[i]; return null; }
+  function anyPlaying(){ return panels.some(function(V){return V.loaded && !V.video.paused;}); }
+  var playIco=bothPlay.querySelector('.ico'), playLbl=bothPlay.querySelector('.lbl');
+  function setGlobalPlayLabel(){
+    var on=anyPlaying(), ico=on?'⏸':'▶', lbl=on?'Pause':'Play';
+    if(playIco.textContent!==ico){ playIco.textContent=ico; playLbl.textContent=lbl;
+      bothPlay.setAttribute('aria-label',on?'Pause both':'Play both'); }
+  }
+  function safePlay(V){ V.video.playbackRate=speed; var p=V.video.play(); if(p&&p.catch) p.catch(function(){}); }
+  function togglePlayOne(V){
+    if(!V.loaded) return;
+    if(V.video.paused) safePlay(V); else V.video.pause();
+  }
+  function playAll(play){
+    panels.forEach(function(V){ if(!V.loaded) return; if(play) safePlay(V); else V.video.pause(); });
+  }
+  function toggleMain(){
+    if(link.checked) playAll(!anyPlaying());
+    else { var V=firstLoaded(); if(V) togglePlayOne(V); }
+  }
+  bothPlay.addEventListener('click',toggleMain);
+  document.getElementById('bStepB').addEventListener('click',function(){ link.checked?stepBoth(-1):(firstLoaded()&&stepOne(firstLoaded(),-1)); });
+  document.getElementById('bStepF').addEventListener('click',function(){ link.checked?stepBoth(1):(firstLoaded()&&stepOne(firstLoaded(),1)); });
+
+  var muteBtn=document.getElementById('mute');
+  muteBtn.addEventListener('click',function(){
+    muted=!muted; muteBtn.textContent=muted?'🔇':'🔊';
+    panels.forEach(function(V){ V.video.muted=muted; });
+  });
+
+  var speedWrap=document.getElementById('speed');
+  speedWrap.addEventListener('click',function(e){
+    var b=e.target.closest('button[data-s]'); if(!b) return;
+    speed=parseFloat(b.getAttribute('data-s'));
+    [].forEach.call(speedWrap.children,function(c){c.classList.toggle('on',c===b);});
+    panels.forEach(function(V){ if(V.loaded) V.video.playbackRate=speed; });
+  });
+
+  // ---- layout ----
+  var grid=document.getElementById('grid'), layoutSeg=document.getElementById('layout');
+  var userChoseLayout=false;
+  var phoneMQ=window.matchMedia('(max-width:860px)');
+  var shortLandMQ=window.matchMedia('(max-width:960px) and (orientation:landscape) and (max-height:520px)');
+  function setLayout(l){
+    grid.classList.toggle('sbs',l==='sbs'); grid.classList.toggle('stack',l==='stack');
+    [].forEach.call(layoutSeg.children,function(c){c.classList.toggle('on',c.getAttribute('data-l')===l);});
+    layoutStages();
+  }
+  layoutSeg.addEventListener('click',function(e){
+    var b=e.target.closest('button[data-l]'); if(!b) return;
+    userChoseLayout=true;
+    setLayout(b.getAttribute('data-l'));
+  });
+  // On a phone, pick the layout that makes the skaters biggest:
+  //  - only wide clips  -> Stack, each full-width, sized so both fit on one screen
+  //  - any tall clip    -> Side; a wide clip there is auto-cropped to fill its column
+  // A tap on the toggle overrides this for the session.
+  function autoLayout(){
+    if(userChoseLayout || !phoneMQ.matches) return;
+    var loaded=panels.filter(function(V){return V.loaded && V.video.videoWidth;});
+    if(!loaded.length) return;
+    var allWide=loaded.every(function(V){return V.video.videoWidth>V.video.videoHeight*1.05;});
+    setLayout(allWide?'stack':'sbs');
+  }
+  function twoColumns(){
+    return getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length>=2;
+  }
+  // Give each stage the clip's own shape (no black bars), as big as the screen allows.
+  function layoutStages(){
+    if(!panels) return;
+    var vh=window.innerHeight, two=twoColumns();
+    var maxH;
+    if(shortLandMQ.matches) maxH=vh*0.68;
+    else if(phoneMQ.matches) maxH=two?vh*0.62:vh*0.48;
+    else maxH=two?vh*0.72:vh*0.66;
+    var minH=140;
+    function need(V,W){
+      if(V.loaded && V.video.videoWidth) return W*V.video.videoHeight/V.video.videoWidth;
+      return phoneMQ.matches&&two ? maxH*0.8 : W*9/16; // empty: tall drop target on phones
+    }
+    if(two){
+      // same height for both so they line up; tallest clip decides
+      var h=0;
+      panels.forEach(function(V){ h=Math.max(h,need(V,V.stage.clientWidth)); });
+      h=clampN(h,minH,maxH);
+      panels.forEach(function(V){ V.stage.style.height=Math.round(h)+'px'; });
+    } else {
+      var hs=panels.map(function(V){ return clampN(need(V,V.stage.clientWidth),minH,maxH); });
+      if(phoneMQ.matches && !shortLandMQ.matches){
+        // Stacked on a phone: share the screen so both clips are visible at once.
+        panels.forEach(function(V,i){ V.stage.style.height=Math.round(hs[i])+'px'; });
+        var bar=document.getElementById('bothbar');
+        var gridTop=grid.getBoundingClientRect().top+window.scrollY;
+        var stagesNow=hs.reduce(function(a,b){return a+b;},0);
+        var chrome=gridTop+(grid.offsetHeight-stagesNow)+bar.offsetHeight+10;
+        var budget=window.innerHeight-chrome;
+        if(stagesNow>budget && budget>=2*110){
+          var k=budget/stagesNow;
+          hs=hs.map(function(h){return Math.max(110,h*k);});
+        }
+      }
+      panels.forEach(function(V,i){ V.stage.style.height=Math.round(hs[i])+'px'; });
+    }
+    panels.forEach(function(V){ autoFill(V,two); });
+  }
+  // In Side layout on a phone, a wide clip in a tall column would be a thin strip.
+  // Zoom it to fill the column (a vertical crop around the middle, like broadcast
+  // reframing). Drag to re-centre; double-tap shows the whole frame again.
+  function autoFill(V,two){
+    if(!V.loaded) return;
+    if(!V.userZoomed){
+      var want=false, fill=1;
+      if(two && phoneMQ.matches && !shortLandMQ.matches){
+        var c=contentSize(V);
+        fill=Math.max(c.bw/c.cw, c.bh/c.ch);
+        want=fill>1.4;
+      }
+      if(want){ V.zoom=Math.min(fill,6); V.panX=0; V.panY=0; V.zoomEl.value=V.zoom; V.autoFilled=true; }
+      else if(V.autoFilled){ V.zoom=1; V.panX=0; V.panY=0; V.zoomEl.value=1; V.autoFilled=false; }
+    }
+    applyXform(V);
+  }
+  var rq=0;
+  window.addEventListener('resize',function(){ cancelAnimationFrame(rq); rq=requestAnimationFrame(layoutStages); });
+  window.addEventListener('orientationchange',function(){ setTimeout(layoutStages,250); });
+
+  // ---- keyboard (laptop) ----
+  document.addEventListener('keydown',function(e){
+    if(/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type!=='range') return;
+    if(e.code==='Space'){ e.preventDefault(); toggleMain(); }
+    else if(e.code==='ArrowLeft'||e.code==='ArrowRight'){
+      e.preventDefault();
+      var dir=e.code==='ArrowLeft'?-1:1;
+      if(e.shiftKey){ if(link.checked) seekBoth(0.5*dir); else { var V=firstLoaded(); if(V) seekTo(V,V.video.currentTime+0.5*dir); } }
+      else if(link.checked) stepBoth(dir); else { var W=firstLoaded(); if(W) stepOne(W,dir); }
+    }
+  });
+
+  // ---- build ----
+  panels=[ makePanel('A'), makePanel('B') ];
+  panels.forEach(function(V){ grid.appendChild(V.el); });
+  setLayout('sbs');
+  window.addEventListener('load',layoutStages); // re-measure once web fonts settle
+
+  // Installable + works offline at the rink (only caches this app's own files).
+  if('serviceWorker' in navigator && location.protocol!=='file:'){
+    window.addEventListener('load',function(){ navigator.serviceWorker.register('compare-sw.js').catch(function(){}); });
+  }
+
+  function tick(){
+    panels.forEach(updateReadout);
+    masterFollow();
+    setGlobalPlayLabel();
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
