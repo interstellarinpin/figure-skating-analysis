@@ -85,8 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         guard let dir = ProcessInfo.processInfo.environment["JC_SELFTEST_DIR"] else { return }
         let js = """
         const sleep = ms => new Promise(r => setTimeout(r, ms));
-        document.querySelectorAll('.panel.A [data-quick] button')[1].click();
-        document.querySelectorAll('.panel.B [data-quick] button')[0].click();
+        document.querySelectorAll('.panel.A [data-sample]')[1].click();
+        document.querySelectorAll('.panel.B [data-sample]')[0].click();
         await sleep(2500);
         const v = [...document.querySelectorAll('video')];
         v[0].currentTime = 0.5; v[1].currentTime = 1.0; await sleep(500);
